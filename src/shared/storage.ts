@@ -5,7 +5,7 @@ import type { ActivePairState, CapturedExchange, DiffOptions, HistoryEntry } fro
 const ACTIVE_PAIR_SLOTS_KEY = 'rd_active_slots_v2';
 const ACTIVE_OPTIONS_KEY = 'rd_active_options_v2';
 const HISTORY_KEY = 'rd_history_v2';
-const DEVTOOLS_PENDING_KEY = 'rd_devtools_pending_v1';
+const pendingKey = (slot: 'A' | 'B') => `rd_devtools_pending_${slot}_v1`;
 
 function getSessionArea(): chrome.storage.StorageArea | null {
   if (ext?.storage?.session) {
@@ -130,17 +130,28 @@ export async function clearHistory(): Promise<void> {
   }
 }
 
-/** Saves a capture sent from DevTools when the Side Panel isn't currently mounted. */
+/** Saves a capture per-slot (avoids read-modify-write races across A and B). */
 export async function savePendingDevToolsCapture(exchange: CapturedExchange): Promise<void> {
   const area = getSessionArea();
   if (!area) return;
   try {
-    const res = await area.get(DEVTOOLS_PENDING_KEY);
-    const existing = (res[DEVTOOLS_PENDING_KEY] as Partial<Record<'A' | 'B', CapturedExchange>>) ?? {};
-    existing[exchange.slot] = exchange;
-    await area.set({ [DEVTOOLS_PENDING_KEY]: existing });
+    await area.set({ [pendingKey(exchange.slot)]: exchange });
   } catch (err) {
     logDiagnostic('warn', 'storage', `Failed to buffer DevTools capture: ${err instanceof Error ? err.message : String(err)}`);
+  }
+}
+
+export async function clearPendingDevToolsCapture(slot?: 'A' | 'B'): Promise<void> {
+  const area = getSessionArea();
+  if (!area) return;
+  try {
+    if (slot) {
+      await area.remove(pendingKey(slot));
+    } else {
+      await area.remove([pendingKey('A'), pendingKey('B')]);
+    }
+  } catch {
+    // Non-fatal
   }
 }
 
@@ -148,12 +159,13 @@ export async function consumePendingDevToolsCaptures(): Promise<Partial<Record<'
   const area = getSessionArea();
   if (!area) return {};
   try {
-    const res = await area.get(DEVTOOLS_PENDING_KEY);
-    const pending = (res[DEVTOOLS_PENDING_KEY] as Partial<Record<'A' | 'B', CapturedExchange>>) ?? {};
-    if (pending.A || pending.B) {
-      await area.remove(DEVTOOLS_PENDING_KEY);
+    const res = await area.get([pendingKey('A'), pendingKey('B')]);
+    const a = res[pendingKey('A')] as CapturedExchange | undefined;
+    const b = res[pendingKey('B')] as CapturedExchange | undefined;
+    if (a || b) {
+      await area.remove([pendingKey('A'), pendingKey('B')]);
     }
-    return pending;
+    return { A: a, B: b };
   } catch {
     return {};
   }

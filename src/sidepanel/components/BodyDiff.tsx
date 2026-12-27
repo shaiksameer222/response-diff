@@ -52,10 +52,19 @@ export function BodyDiff({
     setKeysInput(ignoredJsonKeys.join(', '));
   }, [ignoredJsonKeys]);
 
+  const q = search.trim().toLowerCase();
+  const filteredLines = useMemo(
+    () =>
+      q
+        ? body.lines.filter((l) => l.type === 'separator' || l.text.toLowerCase().includes(q))
+        : body.lines,
+    [body.lines, q],
+  );
+
   const changeLineIndices = useMemo(() => {
     const indices: number[] = [];
     let inChange = false;
-    body.lines.forEach((line, idx) => {
+    filteredLines.forEach((line, idx) => {
       const isChange = line.type === 'added' || line.type === 'removed';
       if (isChange && !inChange) {
         indices.push(idx);
@@ -65,7 +74,11 @@ export function BodyDiff({
       }
     });
     return indices;
-  }, [body.lines]);
+  }, [filteredLines]);
+
+  useEffect(() => {
+    setHunkIdx((prev) => (changeLineIndices.length === 0 ? 0 : Math.min(prev, changeLineIndices.length - 1)));
+  }, [changeLineIndices.length, q]);
 
   const jumpToHunk = (nextIdx: number) => {
     if (changeLineIndices.length === 0) return;
@@ -158,7 +171,6 @@ export function BodyDiff({
     );
   }
 
-  const q = search.trim().toLowerCase();
   const filteredJsonChanges = q
     ? body.jsonChanges.filter(
         (c) =>
@@ -167,10 +179,6 @@ export function BodyDiff({
           JSON.stringify(c.valueB ?? '').toLowerCase().includes(q),
       )
     : body.jsonChanges;
-
-  const filteredLines = q
-    ? body.lines.filter((l) => l.type === 'separator' || l.text.toLowerCase().includes(q))
-    : body.lines;
 
   return (
     <div class="rd-body-diff">

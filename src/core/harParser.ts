@@ -129,7 +129,7 @@ export async function parseHarJson(rawJson: string): Promise<ParsedHarEntry[]> {
 
     if (typeof contentText === 'string' && contentText.length > 0) {
       hasBody = true;
-      if (res.content?.encoding === 'base64') {
+      if (res.content?.encoding?.toLowerCase() === 'base64') {
         const decodedBytes = decodeBase64Strict(contentText);
         if (decodedBytes) {
           rawBytes = decodedBytes;

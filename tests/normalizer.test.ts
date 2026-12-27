@@ -54,7 +54,11 @@ describe('redact & security regressions', () => {
     );
   });
 
-  it('redacts sensitive JSON keys and JWT strings recursively', () => {
+  it('redacts sensitive JSON keys, bracket-quoted hyphenated keys, and JWT strings', async () => {
+    const { redactJsonPathValue } = await import('../src/shared/redact');
+    expect(redactJsonPathValue('$["api-key"]', 'sk_live_secret123')).toBe('[REDACTED]');
+    expect(redactJsonPathValue('$["access-token"]', 'tok_hyphen')).toBe('[REDACTED]');
+
     const jwt = 'eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3OCJ9.SflKxwRJSMeKKF2QT4fwpMeJf36POk6yJV';
     const res = redactJsonValue({
       user: 'alice',

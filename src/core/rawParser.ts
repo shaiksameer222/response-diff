@@ -41,6 +41,15 @@ export async function parseRawResponse(input: RawPasteInput): Promise<CapturedEx
     const code = Number.parseInt(statusMatch[2], 10);
     const reason = (statusMatch[3] ?? '').trim();
     const rest = firstLineEnd === -1 ? '' : cursor.slice(firstLineEnd + 1);
+    const firstRestLine = rest.split('\n')[0]?.trim() ?? '';
+    const isImmediateNextStatus =
+      (code === 100 || code === 102 || code === 103 || (code === 200 && /connection established/i.test(reason))) &&
+      HTTP_STATUS_LINE_RE.test(firstRestLine);
+    if (isImmediateNextStatus) {
+      cursor = rest;
+      continue;
+    }
+
     const sepIdx = rest.startsWith('\n') ? 0 : rest.indexOf('\n\n');
     const headerBlock = sepIdx === -1 ? rest : rest.slice(0, sepIdx);
     const afterHeaders =

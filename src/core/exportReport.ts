@@ -10,13 +10,20 @@ import type { CapturedExchange, DiffOptions, DiffResult } from '../shared/types'
 
 function redactDiffLineText(line: string, redact: boolean): string {
   if (!redact) return line;
-  // Redact sensitive JSON key/value pairs in pretty-printed unified diffs
+  // Redact any quoted JSON "key": "value" pair matching sensitive keys (pretty-printed OR inline).
   let out = line.replace(
-    /^(\s*"([^"]+)"\s*:\s*)"(?:\\.|[^"\\])*"(,?)$/,
-    (full, prefix: string, key: string, comma: string) =>
-      SENSITIVE_JSON_KEY_RE.test(key) ? `${prefix}"[REDACTED]"${comma}` : full,
+    /("([^"]+)"\s*:\s*)"(?:\\.|[^"\\])*"/g,
+    (full, prefix: string, key: string) =>
+      SENSITIVE_JSON_KEY_RE.test(key) ? `${prefix}"[REDACTED]"` : full,
   );
-  // Redact standalone JWT strings
+  // Redact Bearer/Basic/Digest/Token schemes in raw text/header lines.
+  out = out.replace(
+    /\b(Bearer|Basic|Digest|Token)\s+[A-Za-z0-9._~+/=-]{4,}/gi,
+    '$1 [REDACTED]',
+  );
+  // Redact sensitive URL query parameters.
+  out = out.replace(/https?:\/\/[^\s"'<>]+/g, (u) => redactUrl(u));
+  // Redact standalone JWT strings.
   out = out.replace(/eyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}/g, (m) =>
     JWT_VALUE_RE.test(m) ? '[REDACTED_JWT]' : m,
   );
@@ -100,12 +107,14 @@ export function buildMarkdownReport(
 
   if (diff.body.lines.length > 0) {
     const slice = diff.body.lines.slice(0, MAX_EXPORT_DIFF_LINES);
-    lines.push(`## Unified Body Diff (${slice.length} of ${diff.body.lines.length} lines)`, '', '```diff');
+    const hasTripleBackticks = slice.some((l) => l.text.includes('```'));
+    const fence = hasTripleBackticks ? '````' : '```';
+    lines.push(`## Unified Body Diff (${slice.length} of ${diff.body.lines.length} lines)`, '', `${fence}diff`);
     for (const l of slice) {
       const prefix = l.type === 'added' ? '+' : l.type === 'removed' ? '-' : l.type === 'separator' ? '@@' : ' ';
       lines.push(`${prefix} ${redactDiffLineText(l.text, redact)}`);
     }
-    lines.push('```', '');
+    lines.push(fence, '');
   }
 
   return lines.join('\n');

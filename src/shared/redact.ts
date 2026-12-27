@@ -202,8 +202,10 @@ export function redactJsonValue(value: unknown, depth = 0): unknown {
 }
 
 export function redactJsonPathValue(path: string, value: unknown): unknown {
-  const leafMatch = /\.?([A-Za-z0-9_-]+)$/.exec(path.replace(/\[\d+\]$/, ''));
-  const leafKey = leafMatch?.[1] ?? '';
+  const stripped = path.replace(/\[\d+\]$/, '');
+  const bracketMatch = /\["([^"]+)"\]$/.exec(stripped);
+  const dotMatch = /\.?([A-Za-z0-9_-]+)$/.exec(stripped);
+  const leafKey = bracketMatch?.[1] ?? dotMatch?.[1] ?? '';
   if (leafKey && SENSITIVE_JSON_KEY_RE.test(leafKey) && value !== null && value !== undefined && value !== '') {
     return '[REDACTED]';
   }

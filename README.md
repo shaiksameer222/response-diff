@@ -1,6 +1,6 @@
 # Response Differ
 
-A cross-browser **Chromium + Gecko (Firefox 115+) MV3** extension that compares two HTTP responses (**Slot A: authenticated baseline** vs. **Slot B: unauthenticated / other-user**) across status, decoded length, headers, and body—with **no proxy, no blocking interception, and no debugger banners**.
+A cross-browser **Chromium + Gecko (Firefox 140+) MV3** extension that compares two HTTP responses (**Slot A: authenticated baseline** vs. **Slot B: unauthenticated / other-user**) across status, decoded length, headers, and body—with **no proxy, no blocking interception, and no debugger banners**.
 
 ## Project Manifests & Load Paths
 
@@ -26,7 +26,7 @@ npm run dev:firefox
 3. Click **Load unpacked** and select **`dist/chrome`**.
 4. Click the **Response Differ** toolbar icon to open the Side Panel.
 
-### Load in Firefox (Gecko 115+)
+### Load in Firefox (Gecko 140+)
 
 1. Run `npm run build`.
 2. Open `about:debugging#/runtime/this-firefox`.

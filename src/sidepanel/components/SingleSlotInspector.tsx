@@ -1,6 +1,7 @@
 import { useState } from 'preact/hooks';
 import { formatBytes, formatDurationMs } from '../../shared/hash';
-import { redactHeaderValue, redactUrl } from '../../shared/redact';
+import { redactHeaderValue, redactJsonValue, redactUrl } from '../../shared/redact';
+import { tryParseJson } from '../../core/normalizer';
 import type { CapturedExchange } from '../../shared/types';
 
 interface SingleSlotInspectorProps {
@@ -40,7 +41,7 @@ export function SingleSlotInspector({ exchange, onCopyText }: SingleSlotInspecto
       </div>
 
       {tab === 'body' && (
-        <div class="rd-raw-grid">
+        <div class="rd-drawer-body">
           {exchange.error && (
             <div class="rd-banner error compact" role="alert">{exchange.error}</div>
           )}
@@ -93,7 +94,7 @@ export function SingleSlotInspector({ exchange, onCopyText }: SingleSlotInspecto
       )}
 
       {tab === 'request' && (
-        <div class="rd-raw-grid">
+        <div class="rd-drawer-body">
           <div class="rd-subtoolbar" style={{ padding: 0, border: 'none' }}>
             <span class="mono" style={{ fontSize: '11px', wordBreak: 'break-all' }}>
               <strong>{exchange.request.method}</strong> {reveal ? exchange.request.url : redactUrl(exchange.request.url)}
@@ -124,7 +125,14 @@ export function SingleSlotInspector({ exchange, onCopyText }: SingleSlotInspecto
           {exchange.request.body && (
             <div class="rd-raw-box">
               <div class="rd-raw-head">Request body</div>
-              <pre class="rd-pre mono">{exchange.request.body}</pre>
+              <pre class="rd-pre mono">
+                {(() => {
+                  if (reveal) return exchange.request.body;
+                  const parsed = tryParseJson(exchange.request.body);
+                  if (parsed.ok) return JSON.stringify(redactJsonValue(parsed.value), null, 2);
+                  return '[Hidden — toggle Reveal to view raw request body]';
+                })()}
+              </pre>
             </div>
           )}
         </div>

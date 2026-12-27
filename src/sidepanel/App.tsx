@@ -91,7 +91,9 @@ export function App() {
             entries={session.history}
             onClose={() => setHistoryOpen(false)}
             onClear={session.clearHistoryList}
-            onLoadUrl={(url, method) => session.setComposer((prev) => ({ ...prev, url, method }))}
+            onLoadUrl={(url, method) =>
+              session.setComposer((prev) => ({ ...prev, url, method, headersText: '', body: '' }))
+            }
           />
         )}
 

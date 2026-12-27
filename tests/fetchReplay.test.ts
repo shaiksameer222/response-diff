@@ -20,6 +20,10 @@ describe('fetchReplay regressions', () => {
       ok: true,
       pattern: 'https://api.example.com/*',
     });
+    expect(buildOriginMatchPattern('http://[::1]:8080/api')).toEqual({
+      ok: true,
+      pattern: 'http://[::1]/*',
+    });
     expect(buildOriginMatchPattern('file:///etc/passwd').ok).toBe(false);
     expect(buildOriginMatchPattern('pasted://manual').ok).toBe(false);
   });

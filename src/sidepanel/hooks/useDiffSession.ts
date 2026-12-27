@@ -6,10 +6,11 @@ import { ext, logDiagnostic } from '../../shared/browserApi';
 import { DEFAULT_DIFF_OPTIONS } from '../../shared/constants';
 import { slugifyUrlForFilename } from '../../shared/hash';
 import type { RuntimeMessage } from '../../shared/messages';
-import { hasCookieHeader, hasExplicitAuthHeader, normalizeHeaders } from '../../shared/redact';
+import { appendHeaderValue, hasCookieHeader, hasExplicitAuthHeader } from '../../shared/redact';
 import {
   clearActivePair,
   clearHistory,
+  clearPendingDevToolsCapture,
   consumePendingDevToolsCaptures,
   loadActivePair,
   loadHistory,
@@ -48,17 +49,15 @@ export const DEFAULT_COMPOSER: ComposerState = {
 };
 
 export function parseHeadersText(text: string): Record<string, string> {
-  const raw: Record<string, string> = {};
+  const out: Record<string, string> = {};
   for (const line of text.split(/\r?\n/)) {
     const trimmed = line.trim();
     if (!trimmed) continue;
     const colon = trimmed.indexOf(':');
     if (colon <= 0) continue;
-    const key = trimmed.slice(0, colon).trim().toLowerCase();
-    const value = trimmed.slice(colon + 1).trim();
-    raw[key] = key in raw ? `${raw[key]}, ${value}` : value;
+    appendHeaderValue(out, trimmed.slice(0, colon), trimmed.slice(colon + 1).trim());
   }
-  return normalizeHeaders(raw);
+  return out;
 }
 
 export function formatHeadersText(headers: Record<string, string>): string {
@@ -116,6 +115,9 @@ export function useDiffSession() {
 
   const composerDirtyRef = useRef(false);
   const abortRef = useRef<AbortController | null>(null);
+  const inFlightRef = useRef(false);
+  const liveSlotReceivedRef = useRef<{ A: boolean; B: boolean }>({ A: false, B: false });
+  const historyClearGenRef = useRef(0);
   const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const setComposer = useCallback(
@@ -146,10 +148,10 @@ export function useDiffSession() {
     Promise.all([loadActivePair(), loadHistory(), consumePendingDevToolsCaptures()]).then(
       ([saved, savedHistory, pending]) => {
         if (!alive) return;
-        const nextA = pending.A ?? saved.slotA;
-        const nextB = pending.B ?? saved.slotB;
-        setSlotA(nextA);
-        setSlotB(nextB);
+        const nextA = liveSlotReceivedRef.current.A ? undefined : (pending.A ?? saved.slotA);
+        const nextB = liveSlotReceivedRef.current.B ? undefined : (pending.B ?? saved.slotB);
+        if (nextA !== undefined) setSlotA(nextA);
+        if (nextB !== undefined) setSlotB(nextB);
         setOptions(saved.options);
         setHistory(savedHistory);
 
@@ -166,7 +168,7 @@ export function useDiffSession() {
             body: nextA.request.body ?? '',
           }));
         }
-        if (pending.A || pending.B) {
+        if ((pending.A && !liveSlotReceivedRef.current.A) || (pending.B && !liveSlotReceivedRef.current.B)) {
           setNotice({
             kind: 'info',
             text: `Loaded capture from DevTools (${pending.A && pending.B ? 'Slots A & B' : pending.A ? 'Slot A' : 'Slot B'}).`,
@@ -186,9 +188,14 @@ export function useDiffSession() {
     const listener = (message: RuntimeMessage) => {
       if (message?.type === 'RD_CAPTURE_FROM_DEVTOOLS' && message.payload) {
         const ex = message.payload;
+        liveSlotReceivedRef.current[ex.slot] = true;
+        void clearPendingDevToolsCapture(ex.slot);
+        setOptions((prev) => (prev.forceFullLineDiff ? { ...prev, forceFullLineDiff: false } : prev));
         if (ex.slot === 'A') {
           setSlotA(ex);
           if (!ex.request.url.startsWith('pasted://')) {
+            composerDirtyRef.current = true;
+            setUrlError(null);
             setComposerRaw((prev) => ({
               ...prev,
               url: ex.request.url,
@@ -248,8 +255,9 @@ export function useDiffSession() {
     if (sig === lastHistorySigRef.current) return;
     lastHistorySigRef.current = sig;
 
+    const clearGen = historyClearGenRef.current;
     const entry: HistoryEntry = {
-      id: `${slotA.request.method}-${slotA.request.url}-${slotA.timestamp}`,
+      id: `${slotA.request.method}-${slotA.request.url}-${slotA.timestamp}-${slotB.timestamp}-${slotB.bodyHash.slice(0, 8)}`,
       timestamp: Math.max(slotA.timestamp, slotB.timestamp),
       method: slotA.request.method,
       url: slotA.request.url,
@@ -270,7 +278,9 @@ export function useDiffSession() {
       previewB: truncatePreview(slotB.bodyText),
     };
     void pushHistoryEntry(entry).then((next) => {
-      if (next.length > 0) setHistory(next);
+      if (historyClearGenRef.current === clearGen && next.length > 0) {
+        setHistory(next);
+      }
     });
   }, [hydrated, slotA, slotB, diff]);
 
@@ -357,6 +367,7 @@ export function useDiffSession() {
    */
   const captureViaFetch = useCallback(
     async (target: SlotId | 'AB') => {
+      if (inFlightRef.current) return;
       const req = buildRequestSpecFromComposer();
       if (!req) return;
 
@@ -372,12 +383,14 @@ export function useDiffSession() {
         return;
       }
 
+      inFlightRef.current = true;
       setNotice(null);
       setOptions((prev) => (prev.forceFullLineDiff ? { ...prev, forceFullLineDiff: false } : prev));
 
       // CRITICAL: Call permissions.request() directly inside the click handler (before any other await).
       const perm = await requestOriginPermissionDirect(req.url);
       if (!perm.granted) {
+        inFlightRef.current = false;
         setNotice({ kind: 'error', text: perm.error ?? 'Host permission denied.' });
         return;
       }
@@ -395,6 +408,7 @@ export function useDiffSession() {
             credentials: 'include',
             signal: controller.signal,
           });
+          if (abortRef.current !== controller || controller.signal.aborted) return;
           setSlotA(exA);
           if (exA.error && target === 'AB') {
             setNotice({ kind: 'error', text: `Slot A failed: ${exA.error}` });
@@ -424,18 +438,23 @@ export function useDiffSession() {
                   stripAuthHeaders: true,
                   signal: controller.signal,
                 });
+          if (abortRef.current !== controller || controller.signal.aborted) return;
           setSlotB(exB);
           if (exB.error) {
             setNotice({ kind: 'error', text: `Slot B failed: ${exB.error}` });
           }
         }
       } catch (err) {
+        if (abortRef.current !== controller || controller.signal.aborted) return;
         const msg = err instanceof Error ? err.message : String(err);
         logDiagnostic('error', 'capture', msg);
         setNotice({ kind: 'error', text: `Replay failed: ${msg}` });
       } finally {
-        abortRef.current = null;
-        setLoadingSlot(null);
+        if (abortRef.current === controller) {
+          abortRef.current = null;
+          setLoadingSlot(null);
+        }
+        inFlightRef.current = false;
       }
     },
     [
@@ -518,7 +537,11 @@ export function useDiffSession() {
   }, []);
 
   const clearAll = useCallback(async () => {
-    abortRef.current?.abort();
+    const active = abortRef.current;
+    abortRef.current = null;
+    inFlightRef.current = false;
+    active?.abort();
+    setLoadingSlot(null);
     setSlotA(null);
     setSlotB(null);
     setUrlError(null);
@@ -526,10 +549,11 @@ export function useDiffSession() {
     setComposerRaw(DEFAULT_COMPOSER);
     composerDirtyRef.current = false;
     setOptions((prev) => ({ ...prev, forceFullLineDiff: false }));
-    await clearActivePair();
+    await Promise.all([clearActivePair(), clearPendingDevToolsCapture()]);
   }, []);
 
   const clearHistoryList = useCallback(async () => {
+    historyClearGenRef.current++;
     setHistory([]);
     await clearHistory();
     setNotice({ kind: 'info', text: 'Cleared session history.' });

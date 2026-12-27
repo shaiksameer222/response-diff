@@ -87,8 +87,8 @@ export function buildOriginMatchPattern(urlString: string): {
   if (!url.hostname) {
     return { ok: false, error: 'URL is missing a hostname.' };
   }
-  // WebExtension match patterns forbid ports (e.g. http://localhost:3000/* fails in Firefox).
-  const host = url.hostname.includes(':') ? `[${url.hostname}]` : url.hostname;
+  // WHATWG URL.hostname already brackets IPv6 literals (e.g. "[::1]"); avoid double-bracketing.
+  const host = url.hostname.includes(':') && !url.hostname.startsWith('[') ? `[${url.hostname}]` : url.hostname;
   return { ok: true, pattern: `${url.protocol}//${host}/*` };
 }
 

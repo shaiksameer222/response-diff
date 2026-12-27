@@ -117,15 +117,20 @@ describe('diffEngine, verdict, parsers & export regressions', () => {
     expect(entries[0].contentMissing).toBe(true);
   });
 
-  it('parses raw HTTP skipping leading blank lines and 100 Continue', async () => {
+  it('parses raw HTTP skipping leading blank lines and 100 Continue (with or without blank line)', async () => {
     const raw = '\n\nHTTP/1.1 100 Continue\r\n\r\nHTTP/1.1 200 OK\r\nSet-Cookie: a=1; Path=/\r\nSet-Cookie: b=2; Secure\r\n\r\n{"ok":true}';
     const parsed = await parseRawResponse({ slot: 'A', label: 'A', rawText: raw });
     expect(parsed.status).toBe(200);
     expect(parsed.bodyText).toBe('{"ok":true}');
     expect(parsed.headers['set-cookie']).toContain('\n');
+
+    const rawNoBlank = 'HTTP/1.1 100 Continue\nHTTP/1.1 200 OK\nContent-Type: application/json\n\n{"ok":true}';
+    const parsed2 = await parseRawResponse({ slot: 'A', label: 'A', rawText: rawNoBlank });
+    expect(parsed2.status).toBe(200);
+    expect(parsed2.bodyText).toBe('{"ok":true}');
   });
 
-  it('redacts URL query params, Location, and JSON secrets in exported reports', () => {
+  it('redacts URL query params, Location, bracket-quoted JSON, and inline secrets in exported reports', () => {
     const a = makeExchange({
       request: {
         url: 'https://api.example.com/me?token=secret123',
@@ -134,8 +139,8 @@ describe('diffEngine, verdict, parsers & export regressions', () => {
         hasExplicitAuthHeader: true,
       },
       locationHeader: '/cb?code=oauth_code_999',
-      bodyText: '{"user":"alice","access_token":"tok_A"}',
-      bodyBytes: 39,
+      bodyText: '{"user":"alice","access_token":"tok_A","api-key":"sk_secret_A"}',
+      bodyBytes: 61,
     });
     const b = makeExchange({
       slot: 'B',
@@ -145,8 +150,8 @@ describe('diffEngine, verdict, parsers & export regressions', () => {
         headers: {},
         hasExplicitAuthHeader: false,
       },
-      bodyText: '{"user":"alice","access_token":"tok_B"}',
-      bodyBytes: 39,
+      bodyText: '{"user":"alice","access_token":"tok_B","api-key":"sk_secret_B"}',
+      bodyBytes: 61,
     });
     const diff = diffExchanges(a, b, DEFAULT_DIFF_OPTIONS);
     const md = buildMarkdownReport(a, b, diff, true);
@@ -155,8 +160,18 @@ describe('diffEngine, verdict, parsers & export regressions', () => {
     expect(md).not.toContain('secret123');
     expect(md).not.toContain('tok_A');
     expect(md).not.toContain('tok_B');
+    expect(md).not.toContain('sk_secret_A');
     expect(json).not.toContain('secret123');
     expect(json).not.toContain('oauth_code_999');
     expect(json).not.toContain('tok_A');
+    expect(json).not.toContain('sk_secret_B');
+
+    // Inline non-canonical JSON / Bearer token text redaction check
+    const rawA = makeExchange({ contentType: 'text/plain', bodyText: 'Authorization: Bearer live_tok_9999 {"token":"inline_sec"}', bodyBytes: 58 });
+    const rawB = makeExchange({ slot: 'B', contentType: 'text/plain', bodyText: 'Authorization: Bearer diff_tok_8888 {"token":"inline_sec2"}', bodyBytes: 59 });
+    const rawDiff = diffExchanges(rawA, rawB, { ...DEFAULT_DIFF_OPTIONS, canonicalJson: false });
+    const rawMd = buildMarkdownReport(rawA, rawB, rawDiff, true);
+    expect(rawMd).not.toContain('live_tok_9999');
+    expect(rawMd).not.toContain('inline_sec');
   });
 });

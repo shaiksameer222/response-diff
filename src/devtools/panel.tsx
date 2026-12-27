@@ -34,8 +34,9 @@ function pairsToHeaders(pairs: Array<{ name: string; value: string }> | undefine
 
 function decodeBase64(b64: string): Uint8Array | null {
   try {
-    const clean = b64.replace(/\s+/g, '');
-    const bin = atob(clean);
+    const normalized = b64.replace(/\s+/g, '').replace(/-/g, '+').replace(/_/g, '/');
+    const pad = normalized.length % 4 === 0 ? '' : '='.repeat(4 - (normalized.length % 4));
+    const bin = atob(normalized + pad);
     const out = new Uint8Array(bin.length);
     for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
     return out;
@@ -84,101 +85,119 @@ function DevToolsPanel() {
   const sendToSlot = (item: LiveEntry, slot: SlotId) => {
     setFeedback(null);
     const finish = async (content: string | undefined, encoding: string | undefined, contentMissing: boolean) => {
-      const reqHeaders = pairsToHeaders(item.request.request.headers);
-      const resHeaders = pairsToHeaders(item.request.response.headers);
-      const contentType = resHeaders['content-type'] ?? item.mimeType ?? '';
-      const contentEncoding = resHeaders['content-encoding'];
-      const wireContentLength = parsePositiveIntHeader(resHeaders['content-length']);
-      const locationHeader = resHeaders['location'] || item.request.response.redirectURL || undefined;
+      try {
+        const reqHeaders = pairsToHeaders(item.request.request.headers);
+        const resHeaders = pairsToHeaders(item.request.response.headers);
+        const contentType = resHeaders['content-type'] ?? item.mimeType ?? '';
+        const contentEncoding = resHeaders['content-encoding'];
+        const wireContentLength = parsePositiveIntHeader(resHeaders['content-length']);
+        const locationHeader = resHeaders['location'] || item.request.response.redirectURL || undefined;
 
-      let rawBytes: Uint8Array = new Uint8Array(0);
-      let isBinary = isBinaryContentType(contentType);
-      let bodyText = '';
-      if (typeof content === 'string' && content.length > 0) {
-        if (encoding === 'base64') {
-          const decoded = decodeBase64(content);
-          if (decoded) rawBytes = decoded;
-          else {
+        let rawBytes: Uint8Array = new Uint8Array(0);
+        let isBinary = isBinaryContentType(contentType);
+        let bodyText = '';
+        if (typeof content === 'string' && content.length > 0) {
+          if (encoding?.toLowerCase() === 'base64') {
+            const decoded = decodeBase64(content);
+            if (decoded) rawBytes = decoded;
+            else {
+              rawBytes = new TextEncoder().encode(content);
+              isBinary = true;
+            }
+          } else {
             rawBytes = new TextEncoder().encode(content);
-            isBinary = true;
           }
-        } else {
-          rawBytes = new TextEncoder().encode(content);
         }
+
+        let truncated = false;
+        if (rawBytes.byteLength > MAX_BODY_BYTES) {
+          rawBytes = rawBytes.slice(0, MAX_BODY_BYTES);
+          truncated = true;
+        }
+
+        if (rawBytes.byteLength > 0 && !isBinary) {
+          const dec = decodeUtf8IfText(rawBytes, contentType);
+          isBinary = dec.isBinary;
+          bodyText = dec.text;
+        }
+
+        const bodyHash = await sha256Hex(rawBytes);
+        const postData = item.request.request.postData;
+        const bodyStr =
+          postData?.text ||
+          (postData?.params?.length
+            ? postData.params.map((p) => `${encodeURIComponent(p.name)}=${encodeURIComponent(p.value ?? '')}`).join('&')
+            : undefined);
+
+        const exchange: CapturedExchange = {
+          slot,
+          label: slot === 'A' ? 'Authed' : 'Compare',
+          source: 'devtools',
+          timestamp: item.timestamp,
+          request: {
+            url: item.url,
+            method: item.method,
+            headers: reqHeaders,
+            body: bodyStr,
+            hasExplicitAuthHeader: hasExplicitAuthHeader(reqHeaders),
+            hasCookieHeader: hasCookieHeader(reqHeaders),
+          },
+          status: item.status,
+          statusText: item.statusText,
+          httpVersion: item.request.response.httpVersion || item.request.request.httpVersion,
+          redirected: item.status >= 300 && item.status < 400,
+          finalUrl: item.url,
+          locationHeader,
+          durationMs: item.durationMs,
+          headers: resHeaders,
+          contentType,
+          contentEncoding,
+          wireContentLength,
+          bodyText,
+          bodyBytes: rawBytes.byteLength,
+          bodyHash,
+          isBinary,
+          contentMissing,
+          truncated,
+        };
+
+        await savePendingDevToolsCapture(exchange);
+        ext?.runtime?.sendMessage?.({ type: 'RD_CAPTURE_FROM_DEVTOOLS', payload: exchange })?.catch?.(() => {
+          // Side panel/sidebar may be closed; pending session storage already holds the capture.
+        });
+
+        setFeedback({
+          kind: contentMissing ? 'warn' : 'info',
+          text: contentMissing
+            ? `Sent ${item.method} ${item.status} to Slot ${slot}, but body was unavailable (redirect/evicted). Use HAR export if needed.`
+            : `Sent ${item.method} ${item.status} (${formatBytes(rawBytes.byteLength)}) to Slot ${slot}. Open Response Differ panel to inspect.`,
+        });
+      } catch (err) {
+        setFeedback({
+          kind: 'err',
+          text: `Failed to capture Slot ${slot}: ${err instanceof Error ? err.message : String(err)}`,
+        });
       }
-
-      let truncated = false;
-      if (rawBytes.byteLength > MAX_BODY_BYTES) {
-        rawBytes = rawBytes.slice(0, MAX_BODY_BYTES);
-        truncated = true;
-      }
-
-      if (rawBytes.byteLength > 0 && !isBinary) {
-        const dec = decodeUtf8IfText(rawBytes, contentType);
-        isBinary = dec.isBinary;
-        bodyText = dec.text;
-      }
-
-      const bodyHash = await sha256Hex(rawBytes);
-      const postData = item.request.request.postData;
-      const bodyStr =
-        postData?.text ||
-        (postData?.params?.length
-          ? postData.params.map((p) => `${encodeURIComponent(p.name)}=${encodeURIComponent(p.value ?? '')}`).join('&')
-          : undefined);
-
-      const exchange: CapturedExchange = {
-        slot,
-        label: slot === 'A' ? 'Authed' : 'Compare',
-        source: 'devtools',
-        timestamp: item.timestamp,
-        request: {
-          url: item.url,
-          method: item.method,
-          headers: reqHeaders,
-          body: bodyStr,
-          hasExplicitAuthHeader: hasExplicitAuthHeader(reqHeaders),
-          hasCookieHeader: hasCookieHeader(reqHeaders),
-        },
-        status: item.status,
-        statusText: item.statusText,
-        httpVersion: item.request.request.httpVersion,
-        redirected: item.status >= 300 && item.status < 400,
-        finalUrl: item.url,
-        locationHeader,
-        durationMs: item.durationMs,
-        headers: resHeaders,
-        contentType,
-        contentEncoding,
-        wireContentLength,
-        bodyText,
-        bodyBytes: rawBytes.byteLength,
-        bodyHash,
-        isBinary,
-        contentMissing,
-        truncated,
-      };
-
-      await savePendingDevToolsCapture(exchange);
-      ext?.runtime?.sendMessage?.({ type: 'RD_CAPTURE_FROM_DEVTOOLS', payload: exchange })?.catch?.(() => {
-        // Side panel may be closed; pending session storage already has the capture.
-      });
-
-      setFeedback({
-        kind: contentMissing ? 'warn' : 'info',
-        text: contentMissing
-          ? `Sent ${item.method} ${item.status} to Slot ${slot}, but body was unavailable (redirect/evicted). Use HAR export if needed.`
-          : `Sent ${item.method} ${item.status} (${formatBytes(rawBytes.byteLength)}) to Slot ${slot}. Open Response Differ panel to inspect.`,
-      });
     };
 
+    // Support both Chrome callback-based getContent(cb) and Firefox Promise-based getContent().
+    let settled = false;
+    const done = (content?: string, encoding?: string) => {
+      if (settled) return;
+      settled = true;
+      const missing = (!content || content.length === 0) && item.size > 0;
+      void finish(content, encoding, missing);
+    };
     try {
-      item.request.getContent((content, encoding) => {
-        const missing = (!content || content.length === 0) && item.size > 0;
-        void finish(content, encoding, missing);
-      });
+      const maybePromise = item.request.getContent(done) as unknown as Promise<[string, string]> | undefined;
+      if (maybePromise && typeof maybePromise.then === 'function') {
+        maybePromise.then((res) => {
+          if (Array.isArray(res)) done(res[0], res[1]);
+          else done('', '');
+        }).catch(() => done('', ''));
+      }
     } catch {
-      void finish('', '', item.size > 0);
+      done('', '');
     }
   };
 

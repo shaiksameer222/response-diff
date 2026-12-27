@@ -1,9 +1,8 @@
 import { ext, isChromeSidePanelSupported, isFirefoxSidebarSupported, logDiagnostic } from '../shared/browserApi';
-import type { RuntimeMessage } from '../shared/messages';
-import { savePendingDevToolsCapture } from '../shared/storage';
 
 /**
  * Cross-browser MV3 background entry (Chromium service worker & Firefox background script).
+ * Note: DevTools panel writes directly to per-slot session storage so there is a single writer.
  */
 function configureChromiumSidePanel(): void {
   if (isChromeSidePanelSupported()) {
@@ -38,14 +37,6 @@ if (isFirefoxSidebarSupported() && ext?.action?.onClicked) {
       Promise.resolve(ext.sidebarAction.open()).catch((err: unknown) => {
         logDiagnostic('warn', 'background', `sidebarAction.open failed: ${err instanceof Error ? err.message : String(err)}`);
       });
-    }
-  });
-}
-
-if (ext?.runtime?.onMessage) {
-  ext.runtime.onMessage.addListener((message: RuntimeMessage) => {
-    if (message?.type === 'RD_CAPTURE_FROM_DEVTOOLS' && message.payload) {
-      void savePendingDevToolsCapture(message.payload);
     }
   });
 }

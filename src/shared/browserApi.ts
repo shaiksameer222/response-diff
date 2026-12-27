@@ -28,6 +28,7 @@ export interface DevToolsNetworkRequest {
   response: {
     status: number;
     statusText: string;
+    httpVersion?: string;
     redirectURL?: string;
     headers?: Array<{ name: string; value: string }>;
     content?: { size?: number; mimeType?: string };
