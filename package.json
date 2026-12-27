@@ -1,0 +1,31 @@
+{
+  "name": "response-diff",
+  "version": "0.2.0",
+  "private": true,
+  "type": "module",
+  "description": "Cross-browser Chromium + Gecko (Firefox) MV3 extension for diffing two HTTP responses without interception.",
+  "scripts": {
+    "dev": "BROWSER_TARGET=chrome vite build --watch",
+    "dev:chrome": "BROWSER_TARGET=chrome vite build --watch",
+    "dev:firefox": "BROWSER_TARGET=firefox vite build --watch",
+    "build": "tsc --noEmit && node scripts/build-targets.mjs chrome firefox",
+    "build:chrome": "tsc --noEmit && node scripts/build-targets.mjs chrome",
+    "build:firefox": "tsc --noEmit && node scripts/build-targets.mjs firefox",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "diff": "^7.0.0",
+    "preact": "^10.25.4"
+  },
+  "devDependencies": {
+    "@preact/preset-vite": "^2.9.3",
+    "@types/chrome": "^0.0.291",
+    "@types/diff": "^6.0.0",
+    "@types/node": "^22.10.0",
+    "typescript": "^5.7.2",
+    "vite": "^6.0.7",
+    "vitest": "^2.1.8"
+  }
+}
